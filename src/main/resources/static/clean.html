@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据清洗 · 衡知经营分析</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1>数据清洗</h1>
+          <p>清洗规则在服务端执行：去空白、按数量×单价重算金额、匹配门店名单。导入完成后会自动清洗一次。</p>
+        </div>
+        <button class="btn" id="runBtn" type="button">立即清洗</button>
+      </div>
+      <section class="kpi-grid">
+        <article class="kpi"><div class="label">扫描行数</div><div class="value" id="scanned">-</div></article>
+        <article class="kpi"><div class="label">去空白</div><div class="value" id="trimmed">-</div></article>
+        <article class="kpi"><div class="label">重算金额</div><div class="value" id="amountFixed">-</div></article>
+        <article class="kpi"><div class="label">未匹配门店</div><div class="value" id="unknown">-</div></article>
+      </section>
+      <section class="grid-2">
+        <article class="card">
+          <h3>清洗规则</h3>
+          <div class="notice">服务端按固定规则处理已入库明细，不访问外部数据源。</div>
+          <ul class="rule-list">
+            <li>去掉首尾空白，避免同一门店因空格无法匹配。</li>
+            <li>按数量 × 单价重算金额，保留两位小数。</li>
+            <li>按门店名称匹配门店名单；未匹配门店记入待核对。</li>
+            <li>导入完成后自动清洗一次，也可在本页手动重跑。</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>最近一次清洗结果</h3>
+          <p id="meta" class="muted"></p>
+          <p id="detail"></p>
+        </article>
+      </section>
+    </main>
+  </div>
+  <script src="/js/app.js"></script>
+  <script>
+    function show(run) {
+      if (!run || run.message) {
+        document.getElementById("detail").textContent = (run && run.message) || "尚未执行清洗";
+        return;
+      }
+      document.getElementById("scanned").textContent = run.scannedRows;
+      document.getElementById("trimmed").textContent = run.trimmedRows;
+      document.getElementById("amountFixed").textContent = run.amountFixedRows;
+      document.getElementById("unknown").textContent = run.unknownStoreRows;
+      document.getElementById("meta").textContent = "执行时间 " + String(run.ranAt).replace("T", " ").slice(0, 19) +
+        " · 操作人 " + run.operator + " · 已匹配门店 " + run.storeBoundRows + " 行";
+      document.getElementById("detail").textContent = run.detail;
+    }
+
+    async function loadLatest() {
+      show(await HengzhiApp.api("/api/clean/latest"));
+    }
+
+    document.getElementById("runBtn").onclick = async function () {
+      show(await HengzhiApp.api("/api/clean/run", { method: "POST" }));
+    };
+
+    HengzhiApp.requireUser().then(function (user) {
+      HengzhiApp.renderShell("clean", user);
+      return loadLatest();
+    }).catch(function () {});
+  </script>
+</body>
+</html>

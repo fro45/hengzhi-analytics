@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>经营看板 · 衡知经营分析</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1>经营看板</h1>
+          <p>按成交时间汇总已入库的销售明细。客单价 = 销售额 ÷ 订单数。</p>
+        </div>
+        <div class="filter-panel">
+          <div class="filters">
+            <div class="field">
+              <label for="from">开始日期</label>
+              <input type="text" id="from" placeholder="YYYY-MM-DD" maxlength="10" inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="to">结束日期</label>
+              <input type="text" id="to" placeholder="YYYY-MM-DD" maxlength="10" inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="field">
+              <label for="store">门店</label>
+              <select id="store"><option value="">全部门店</option></select>
+            </div>
+            <div class="field">
+              <label for="category">品类</label>
+              <select id="category"><option value="">全部品类</option></select>
+            </div>
+            <button class="btn" id="queryBtn" type="button">查询</button>
+            <button class="btn secondary" id="exportBtn" type="button">导出当前结果</button>
+          </div>
+          <div class="quick-ranges" id="quickRanges" aria-label="日期快捷选项">
+            <span class="quick-label">快捷日期</span>
+            <button type="button" class="chip" data-range="7">近 7 天</button>
+            <button type="button" class="chip" data-range="30">近 30 天</button>
+            <button type="button" class="chip" data-range="month">本月</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="pageError" class="error" hidden></div>
+      <div class="scope-bar" id="scopeBar"></div>
+      <div class="empty-state" id="emptyState" hidden>
+        <strong>当前筛选条件下没有销售明细</strong>
+        <span id="emptyText"></span>
+      </div>
+      <section class="kpi-grid">
+        <article class="kpi"><div class="label">销售额（元）</div><div class="value" id="kpiSales">-</div><div class="note">筛选区间成交金额合计</div></article>
+        <article class="kpi"><div class="label">订单数</div><div class="value" id="kpiOrders">-</div><div class="note">有效销售明细笔数</div></article>
+        <article class="kpi"><div class="label">客单价（元）</div><div class="value" id="kpiAov">-</div><div class="note">订单数为 0 时记为 0.00</div></article>
+        <article class="kpi"><div class="label">异常门店日</div><div class="value" id="kpiAnomaly">-</div><div class="note">低于近 7 日均值 40% 及以上</div></article>
+      </section>
+
+      <section class="grid-2">
+        <article class="card">
+          <h3>按日销售趋势</h3>
+          <svg id="trendChart" class="chart" role="img" aria-label="按日销售趋势"></svg>
+        </article>
+        <article class="card">
+          <h3>品类占比</h3>
+          <svg id="categoryChart" class="chart" role="img" aria-label="品类占比"></svg>
+        </article>
+      </section>
+
+      <section class="grid-2">
+        <article class="card">
+          <h3>门店排行</h3>
+          <svg id="storeChart" class="chart" role="img" aria-label="门店排行"></svg>
+        </article>
+        <article class="card">
+          <h3>经营异常提示</h3>
+          <div id="anomalyBox" class="alert-list"></div>
+        </article>
+      </section>
+
+      <section class="card section-gap">
+        <div class="card-head">
+          <h3>商品销售额排行</h3>
+          <span class="muted" id="productHint">按当前筛选统计，占比 = 商品销售额 ÷ 筛选销售额</span>
+        </div>
+        <div class="product-layout">
+          <svg id="productChart" class="chart chart-tall" role="img" aria-label="商品销售额排行"></svg>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>排名</th><th>商品</th><th>品类</th><th>销售额</th><th>销量</th><th>订单数</th><th>占比</th></tr></thead>
+              <tbody id="productBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="card section-gap">
+        <h3>门店明细</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>排名</th><th>门店</th><th>销售额</th><th>订单数</th><th>客单价</th></tr></thead>
+            <tbody id="rankBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/js/app.js"></script>
+  <script src="/js/charts.js"></script>
+  <script>
+    const esc = HengzhiApp.escapeHtml;
+    const range = HengzhiApp.defaultRange();
+    document.getElementById("from").value = range.from;
+    document.getElementById("to").value = range.to;
+
+    function showError(message) {
+      const box = document.getElementById("pageError");
+      box.hidden = !message;
+      box.textContent = message || "";
+    }
+
+    function readFilters() {
+      const from = HengzhiApp.requireDate(document.getElementById("from").value.trim(), "开始日期");
+      const to = HengzhiApp.requireDate(document.getElementById("to").value.trim(), "结束日期");
+      if (from > to) throw new Error("开始日期不能晚于结束日期");
+      return {
+        from: from,
+        to: to,
+        store: document.getElementById("store").value,
+        category: document.getElementById("category").value
+      };
+    }
+
+    function queryString(f) {
+      let q = "from=" + f.from + "&to=" + f.to;
+      if (f.store) q += "&store=" + encodeURIComponent(f.store);
+      if (f.category) q += "&category=" + encodeURIComponent(f.category);
+      return q;
+    }
+
+    function fillSelect(id, values, allLabel) {
+      const select = document.getElementById(id);
+      const current = select.value;
+      select.innerHTML = '<option value="">' + allLabel + "</option>" + (values || []).map(function (v) {
+        return '<option value="' + esc(v) + '">' + esc(v) + "</option>";
+      }).join("");
+      if (current && (values || []).indexOf(current) >= 0) select.value = current;
+    }
+
+    function pct(ratio) {
+      return (Number(ratio || 0) * 100).toFixed(1) + "%";
+    }
+
+    function qty(value) {
+      return Number(value || 0).toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+    }
+
+    async function loadDashboard() {
+      showError("");
+      const f = readFilters();
+      HengzhiApp.markQuickRange("quickRanges", f.from, f.to);
+      const data = await HengzhiApp.api("/api/analytics/dashboard?" + queryString(f));
+      const storeLabel = f.store || "全部门店";
+      const categoryLabel = f.category || "全部品类";
+      document.getElementById("scopeBar").innerHTML =
+        '<span class="scope-item">日期 <strong>' + f.from + " 至 " + f.to + "</strong></span>" +
+        '<span class="scope-item">门店 <strong>' + esc(storeLabel) + "</strong></span>" +
+        '<span class="scope-item">品类 <strong>' + esc(categoryLabel) + "</strong></span>" +
+        '<span class="scope-item">明细 <strong>' + Number(data.orderCount).toLocaleString("zh-CN") + " 笔</strong></span>";
+
+      const empty = document.getElementById("emptyState");
+      empty.hidden = !!data.hasData;
+      document.getElementById("emptyText").textContent =
+        "日期 " + f.from + " 至 " + f.to + "，门店：" + storeLabel + "，品类：" + categoryLabel +
+        "。可以调整日期、门店或品类后再查询。";
+
+      document.getElementById("kpiSales").textContent = HengzhiApp.formatMoney(data.salesAmount);
+      document.getElementById("kpiOrders").textContent = Number(data.orderCount).toLocaleString("zh-CN");
+      document.getElementById("kpiAov").textContent = HengzhiApp.formatMoney(data.avgOrderValue);
+      document.getElementById("kpiAnomaly").textContent = String((data.anomalies || []).length);
+      HengzhiCharts.lineChart(document.getElementById("trendChart"), data.hasData ? (data.dailyTrend || []) : []);
+      HengzhiCharts.donutChart(document.getElementById("categoryChart"), data.categoryShare || []);
+      HengzhiCharts.barChart(document.getElementById("storeChart"), data.storeRanking || []);
+      const anomalyBox = document.getElementById("anomalyBox");
+      if (!data.anomalies || data.anomalies.length === 0) {
+        anomalyBox.innerHTML = '<div class="empty">当前筛选下未发现低于近 7 日均值 40% 的门店日。</div>';
+      } else {
+        anomalyBox.innerHTML = data.anomalies.slice(0, 8).map(function (item) {
+          return '<div class="alert-item"><strong>' + esc(item.storeName) + " · " + item.date +
+            "</strong><div class=\"muted\">" + esc(item.message) + "</div></div>";
+        }).join("");
+      }
+
+      const products = data.productRanking || [];
+      HengzhiCharts.barChart(document.getElementById("productChart"), products.slice(0, 10).map(function (p) {
+        return { storeName: p.productName, amount: p.amount };
+      }), "当前筛选下暂无商品销售");
+      const productBody = document.getElementById("productBody");
+      productBody.innerHTML = products.length ? products.map(function (p) {
+        return "<tr><td>" + p.rank + "</td><td>" + esc(p.productName) + "</td><td>" + esc(p.category) + "</td><td>" +
+          HengzhiApp.formatMoney(p.amount) + "</td><td>" + qty(p.quantity) + "</td><td>" + p.orderCount + "</td><td>" +
+          pct(p.ratio) + "</td></tr>";
+      }).join("") : '<tr><td colspan="7" class="muted">当前筛选条件下没有商品销售记录</td></tr>';
+
+      const body = document.getElementById("rankBody");
+      if (!data.storeRanking || data.storeRanking.length === 0) {
+        body.innerHTML = '<tr><td colspan="5" class="muted">当前筛选条件下没有门店销售记录</td></tr>';
+      } else {
+        body.innerHTML = data.storeRanking.map(function (row, idx) {
+          return "<tr><td>" + (idx + 1) + "</td><td>" + esc(row.storeName) + "</td><td>" +
+            HengzhiApp.formatMoney(row.amount) + "</td><td>" + row.orderCount + "</td><td>" +
+            HengzhiApp.formatMoney(row.avgOrderValue) + "</td></tr>";
+        }).join("");
+      }
+    }
+
+    function reload() {
+      loadDashboard().catch(function (err) { showError(err.message); });
+    }
+
+    document.getElementById("queryBtn").onclick = reload;
+    document.getElementById("store").onchange = reload;
+    document.getElementById("category").onchange = reload;
+    document.querySelectorAll("#quickRanges .chip").forEach(function (btn) {
+      btn.onclick = function () {
+        const r = HengzhiApp.quickRange(btn.getAttribute("data-range"));
+        document.getElementById("from").value = r.from;
+        document.getElementById("to").value = r.to;
+        reload();
+      };
+    });
+    document.getElementById("exportBtn").onclick = async function () {
+      try {
+        showError("");
+        const f = readFilters();
+        const res = await HengzhiApp.api("/api/analytics/export?" + queryString(f));
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "经营明细_" + f.from + "_" + f.to + ".csv";
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        showError(err.message);
+      }
+    };
+
+    HengzhiApp.requireUser().then(async function (user) {
+      HengzhiApp.renderShell("dashboard", user);
+      const options = await HengzhiApp.api("/api/analytics/filters");
+      fillSelect("store", options.stores, "全部门店");
+      fillSelect("category", options.categories, "全部品类");
+      return loadDashboard();
+    }).catch(function (err) { if (err && err.message) showError(err.message); });
+  </script>
+</body>
+</html>

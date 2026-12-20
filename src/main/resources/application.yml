@@ -1,0 +1,51 @@
+server:
+  port: 8083
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+    session:
+      timeout: 8h
+      cookie:
+        name: HENGZHISESSION
+        http-only: true
+        same-site: lax
+
+spring:
+  application:
+    name: hengzhi-analytics
+  datasource:
+    url: jdbc:h2:file:./data/hengzhi-analytics;MODE=LEGACY;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;AUTO_SERVER=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Shanghai
+  h2:
+    console:
+      enabled: false
+  servlet:
+    multipart:
+      max-file-size: 12MB
+      max-request-size: 12MB
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
+
+logging:
+  level:
+    root: INFO
+    com.hengzhi.analytics: INFO

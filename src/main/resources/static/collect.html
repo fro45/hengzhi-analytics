@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据采集 · 衡知经营分析</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar"></aside>
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1>数据采集</h1>
+          <p>仅接收公司内部导出的销售明细和门店自行填报的日报，不从外部网站抓取数据。</p>
+        </div>
+      </div>
+
+      <section class="layout-2">
+        <article class="card">
+          <h3>上传销售明细 CSV</h3>
+          <div class="notice">支持 UTF-8（可含 BOM）。必填列：订单号、门店、品类、商品、数量、单价、成交时间。重复订单号跳过并计入结果；缺字段、数量或单价不是正数、日期无法解析的行进入失败明细，合法行仍会入库。</div>
+          <div class="file-picker">
+            <input id="csvFile" type="file" accept=".csv,text/csv" hidden>
+            <button class="btn secondary" id="pickFileBtn" type="button">选择 CSV 文件</button>
+            <span id="csvFileName" class="muted">尚未选择文件</span>
+          </div>
+          <div class="row-actions" style="margin-top:12px">
+            <button class="btn" id="uploadBtn" type="button">开始导入</button>
+            <a class="btn secondary" href="/samples/sales-demo.csv" download="销售明细-演示导入.csv">下载演示样例</a>
+            <a class="btn secondary" href="/samples/sales-errors.csv" download="销售明细-含重复与错误.csv">下载错误样例</a>
+          </div>
+          <div id="importResult" class="muted" style="margin-top:12px"></div>
+          <div class="table-wrap" id="importFailWrap" hidden>
+            <table class="fail-table">
+              <thead><tr><th>行号</th><th>原因</th><th>原始内容</th></tr></thead>
+              <tbody id="importFailBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <h3>门店日报填报</h3>
+          <div class="notice">同一门店同一天再次提交时，系统会更新营业额、订单数和备注，不会新增第二条记录。页面会明确提示本次是新建还是更新。</div>
+          <form id="reportForm">
+            <label for="storeId">门店</label>
+            <select id="storeId" required></select>
+            <label for="reportDate">日期</label>
+            <input id="reportDate" type="text" required placeholder="YYYY-MM-DD" maxlength="10" inputmode="numeric" autocomplete="off">
+            <label for="turnover">营业额（元）</label>
+            <input id="turnover" type="number" min="0" step="0.01" required>
+            <label for="orderCount">订单数</label>
+            <input id="orderCount" type="number" min="0" step="1" required>
+            <label for="remark">备注</label>
+            <textarea id="remark" maxlength="255" placeholder="如客流、活动、异常说明"></textarea>
+            <button class="btn copper" type="submit" style="margin-top:12px">提交日报</button>
+            <div id="reportMsg" class="muted" style="margin-top:10px"></div>
+          </form>
+        </article>
+      </section>
+
+      <section class="stack" style="margin-top:14px">
+        <article class="card">
+          <h3>最近日报</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>日期</th><th>门店</th><th>营业额</th><th>订单数</th><th>填报人</th></tr></thead>
+              <tbody id="reportBody"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="card">
+          <h3>采集任务记录</h3>
+          <div class="table-wrap">
+            <table class="jobs-table">
+              <thead><tr><th>时间</th><th>文件名</th><th>成功</th><th>跳过</th><th>失败</th><th>操作人</th><th></th></tr></thead>
+              <tbody id="jobBody"></tbody>
+            </table>
+          </div>
+          <div id="jobFailBox" style="margin-top:12px"></div>
+        </article>
+      </section>
+    </main>
+  </div>
+  <script src="/js/app.js"></script>
+  <script>
+    function fmtTime(value) {
+      return String(value || "").replace("T", " ").slice(0, 19);
+    }
+
+    async function loadStores() {
+      const stores = await HengzhiApp.api("/api/stores");
+      document.getElementById("storeId").innerHTML = stores.map(function (s) {
+        return '<option value="' + s.id + '">' + s.name + "</option>";
+      }).join("");
+    }
+
+    async function loadReports() {
+      const rows = await HengzhiApp.api("/api/collect/daily-reports");
+      const body = document.getElementById("reportBody");
+      body.innerHTML = rows.slice(0, 12).map(function (r) {
+        return "<tr><td>" + r.reportDate + "</td><td>" + r.storeName + "</td><td>" +
+          HengzhiApp.formatMoney(r.turnover) + "</td><td>" + r.orderCount + "</td><td>" +
+          r.submittedBy + "</td></tr>";
+      }).join("") || '<tr><td colspan="5" class="muted">暂无日报</td></tr>';
+    }
+
+    async function loadJobs() {
+      const jobs = await HengzhiApp.api("/api/collect/jobs");
+      document.getElementById("jobBody").innerHTML = jobs.map(function (j) {
+        return "<tr><td>" + fmtTime(j.createdAt) + "</td><td>" + j.fileName + "</td><td>" +
+          j.successRows + "</td><td>" + j.skipRows + "</td><td>" + j.failRows + "</td><td>" +
+          j.operator + '</td><td><button class="btn secondary" data-job="' + j.id +
+          '" type="button">失败明细</button></td></tr>';
+      }).join("") || '<tr><td colspan="7" class="muted">暂无采集任务</td></tr>';
+      document.querySelectorAll("[data-job]").forEach(function (btn) {
+        btn.onclick = async function () {
+          const failures = await HengzhiApp.api("/api/collect/jobs/" + btn.getAttribute("data-job") + "/failures");
+          const box = document.getElementById("jobFailBox");
+          if (!failures.length) {
+            box.innerHTML = '<div class="muted">该任务没有失败行。</div>';
+            return;
+          }
+          box.innerHTML = "<table class=\"fail-table\"><thead><tr><th>行号</th><th>原因</th><th>原始内容</th></tr></thead><tbody>" +
+            failures.map(function (f) {
+              return "<tr><td>" + f.lineNumber + "</td><td>" + f.reason + "</td><td>" + f.rawContent + "</td></tr>";
+            }).join("") + "</tbody></table>";
+        };
+      });
+    }
+
+    document.getElementById("pickFileBtn").onclick = function () {
+      document.getElementById("csvFile").click();
+    };
+    document.getElementById("csvFile").onchange = function () {
+      const file = document.getElementById("csvFile").files[0];
+      document.getElementById("csvFileName").textContent = file ? file.name : "尚未选择文件";
+    };
+
+    document.getElementById("uploadBtn").onclick = async function () {
+      const file = document.getElementById("csvFile").files[0];
+      const result = document.getElementById("importResult");
+      if (!file) {
+        result.textContent = "请先选择 CSV 文件。";
+        return;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      try {
+        const data = await HengzhiApp.api("/api/collect/import", { method: "POST", body: form });
+        const job = data.job;
+        result.innerHTML = "导入完成：成功 " + job.successRows + " 行，跳过 " + job.skipRows +
+          " 行，失败 " + job.failRows + " 行。";
+        const wrap = document.getElementById("importFailWrap");
+        const body = document.getElementById("importFailBody");
+        if (data.failures && data.failures.length) {
+          wrap.hidden = false;
+          body.innerHTML = data.failures.map(function (f) {
+            return "<tr><td>" + f.lineNumber + "</td><td>" + f.reason + "</td><td>" + f.rawContent + "</td></tr>";
+          }).join("");
+        } else {
+          wrap.hidden = true;
+        }
+        await loadJobs();
+      } catch (err) {
+        result.textContent = err.message;
+      }
+    };
+
+    document.getElementById("reportForm").onsubmit = async function (event) {
+      event.preventDefault();
+      const msg = document.getElementById("reportMsg");
+      try {
+        const data = await HengzhiApp.api("/api/collect/daily-reports", {
+          method: "POST",
+          body: JSON.stringify({
+            storeId: Number(document.getElementById("storeId").value),
+            reportDate: HengzhiApp.requireDate(document.getElementById("reportDate").value.trim(), "日期"),
+            turnover: document.getElementById("turnover").value,
+            orderCount: Number(document.getElementById("orderCount").value),
+            remark: document.getElementById("remark").value
+          })
+        });
+        msg.textContent = data.message;
+        msg.className = "ok";
+        await loadReports();
+      } catch (err) {
+        msg.textContent = err.message;
+        msg.className = "error";
+      }
+    };
+
+    document.getElementById("reportDate").value = HengzhiApp.formatDateInput(new Date());
+
+    HengzhiApp.requireUser().then(async function (user) {
+      HengzhiApp.renderShell("collect", user);
+      await loadStores();
+      await loadReports();
+      await loadJobs();
+    }).catch(function () {});
+  </script>
+</body>
+</html>

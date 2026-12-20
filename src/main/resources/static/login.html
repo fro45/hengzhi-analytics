@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · 衡知经营分析</title>
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="login-wrap">
+    <section class="login-hero">
+      <div>
+        <div class="brand-mark">衡知 · 内部经营数据</div>
+        <h1>衡知经营分析</h1>
+        <p>面向连锁零售的内部经营数据采集与分析系统。数据来自公司自有销售导出和门店日报，不访问、不采集任何第三方网站。</p>
+        <div class="hero-points">
+          <span>销售明细导入</span>
+          <span>门店日报填报</span>
+          <span>经营看板与异常提示</span>
+        </div>
+      </div>
+      <div>仅供企业内部授权人员使用</div>
+    </section>
+    <section class="login-panel">
+      <form class="login-card" id="loginForm">
+        <h2>登录系统</h2>
+        <div class="hint">请使用已分配的内部账号进入看板与采集模块。</div>
+        <label for="username">账号</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="btn block" type="submit">进入系统</button>
+        <div class="error" id="error"></div>
+        <div class="demo-box">
+          演示账号<br>
+          分析员 analyst / Analyst@2026<br>
+          管理员 admin / Admin@2026
+        </div>
+      </form>
+    </section>
+  </div>
+  <script>
+    document.getElementById("loginForm").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const error = document.getElementById("error");
+      error.textContent = "";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: document.getElementById("username").value.trim(),
+            password: document.getElementById("password").value
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.message || "登录失败");
+        }
+        location.href = "/dashboard.html";
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+  </script>
+</body>
+</html>
